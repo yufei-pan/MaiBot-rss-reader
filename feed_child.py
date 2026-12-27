@@ -294,7 +294,11 @@ def parse(content: bytes, url: str, *, max_items: int, max_ids: int) -> dict[str
                 "feed_name": title,
                 "feed_url": url,
             }
-    ids = dict.fromkeys(_entry_id(entry, url) for _, entry in newest[:max_ids])
+    ids: dict[str, None] = {}
+    for _, entry in newest:
+        if len(ids) >= max_ids:
+            break
+        ids[_entry_id(entry, url)] = None
     return {"title": title, "items": list(items.values()), "ids": list(ids)}
 
 

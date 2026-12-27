@@ -9,6 +9,7 @@ import time
 import pytest
 
 import plugin as plugin_module
+import feed_child
 from conftest import CHAT_A, CHAT_B, Bench, item, rss
 from plugin import CONFIG_RELOAD_SCOPE_SELF, RssReaderPlugin, RssState
 
@@ -248,6 +249,36 @@ async def _follow(bench: Bench, url: str, way: str) -> RssReaderPlugin:
         assert "已为当前聊天流添加" in (await plugin.handle_add_rss_feed(url, stream_id=CHAT_A))["content"]
     await plugin._poll_once()
     return plugin
+
+
+def test_duplicate_entries_do_not_displace_old_ids_from_baseline(tmp_path, monkeypatch):
+    """离线源中重复的条目不应挤掉首次订阅时已存在的其他条目。"""
+    url = "https://feed.example/rss"
+    bodies = [
+        rss(*(item("duplicate") for _ in range(50)), item("old")),
+        rss(item("old")),
+        rss(item("new"), item("old")),
+        rss(item("new"), item("old")),
+    ]
+
+    async def fetch_fixture(url, cfg):
+        answer = feed_child.parse(bodies.pop(0), url, max_items=cfg.max_items_per_feed,
+                                  max_ids=cfg.max_seen_ids_per_feed)
+        return answer["title"], [plugin_module._item_from_dict(item) for item in answer["items"]], answer["ids"]
+
+    monkeypatch.setattr(plugin_module, "fetch_feed", fetch_fixture)
+
+    async def main():
+        bench = Bench(tmp_path, [(CHAT_A, url)], max_seen_ids_per_feed=50)
+        plugin = await bench.start()
+        await plugin._poll_once()
+        await plugin._poll_once()
+        assert bench.host.appended == []
+        await plugin._poll_once()
+        await plugin._poll_once()
+        assert _titles(bench) == ["条目new"]
+
+    asyncio.run(main())
 
 
 @pytest.mark.parametrize("way", ["config", "tool"])
